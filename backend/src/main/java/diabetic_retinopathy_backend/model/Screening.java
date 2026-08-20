@@ -3,6 +3,8 @@ package diabetic_retinopathy_backend.model;
 import java.time.LocalDateTime;
 import java.util.Map;
 
+import com.fasterxml.jackson.annotation.JsonIgnore;
+
 import org.springframework.data.annotation.Id;
 import org.springframework.data.mongodb.core.mapping.Document;
 
@@ -13,6 +15,31 @@ public class Screening {
     private String id;
 
     private String patientId;
+
+    /**
+     * Which eye. A retinal report that does not say left or right is an
+     * incomplete clinical record - the finding cannot be acted on, compared
+     * with a previous visit, or filed against the correct eye.
+     */
+    private String eye;
+
+    /**
+     * The pictures themselves, stored with the record.
+     *
+     * They used to live on the AI service's local disk, which is recreated on
+     * every restart - so any screening older than the running container lost
+     * its images while this document went on pointing at them. Marked
+     * JsonIgnore so a list of screenings does not carry megabytes of base64;
+     * they are fetched one at a time from /api/screenings/{id}/image/{kind}.
+     */
+    @JsonIgnore
+    private byte[] originalImage;
+
+    @JsonIgnore
+    private byte[] heatmapImage;
+
+    @JsonIgnore
+    private byte[] overlayImage;
 
     private String originalImagePath;
 
@@ -30,6 +57,23 @@ public class Screening {
 
     /** False when the AI ran on placeholder weights. */
     private boolean modelTrained;
+
+    private Map<String, Object> modelMetrics;
+
+    /**
+     * Whether the image was gradable, and why not when it was not. A grade
+     * from an ungradable photograph is the most dangerous output this system
+     * can produce, so the verdict travels with the record and onto the report.
+     */
+    private Map<String, Object> quality;
+
+    /** Whether a specialist should see this person, and the cut behind it. */
+    private Boolean referable;
+
+    /** P(grade >= 2) - the number the referral threshold is applied to. */
+    private Double referableProbability;
+
+    private Map<String, Object> referralBasis;
 
     private String status;
 
@@ -61,6 +105,30 @@ public class Screening {
 
     public void setPatientId(String patientId) {
         this.patientId = patientId;
+    }
+
+    public byte[] getOriginalImage() {
+        return originalImage;
+    }
+
+    public void setOriginalImage(byte[] originalImage) {
+        this.originalImage = originalImage;
+    }
+
+    public byte[] getHeatmapImage() {
+        return heatmapImage;
+    }
+
+    public void setHeatmapImage(byte[] heatmapImage) {
+        this.heatmapImage = heatmapImage;
+    }
+
+    public byte[] getOverlayImage() {
+        return overlayImage;
+    }
+
+    public void setOverlayImage(byte[] overlayImage) {
+        this.overlayImage = overlayImage;
     }
 
     public String getOriginalImagePath() {
@@ -117,6 +185,55 @@ public class Screening {
 
     public void setProbabilities(Map<String, Double> probabilities) {
         this.probabilities = probabilities;
+    }
+
+    public Map<String, Object> getModelMetrics() {
+        return modelMetrics;
+    }
+
+    public void setModelMetrics(Map<String, Object> modelMetrics) {
+        this.modelMetrics = modelMetrics;
+    }
+
+    public String getEye() {
+        return eye;
+    }
+
+    public void setEye(String eye) {
+        this.eye = eye;
+    }
+
+
+    public Double getReferableProbability() {
+        return referableProbability;
+    }
+
+    public void setReferableProbability(Double referableProbability) {
+        this.referableProbability = referableProbability;
+    }
+
+    public Boolean getReferable() {
+        return referable;
+    }
+
+    public void setReferable(Boolean referable) {
+        this.referable = referable;
+    }
+
+    public Map<String, Object> getReferralBasis() {
+        return referralBasis;
+    }
+
+    public void setReferralBasis(Map<String, Object> referralBasis) {
+        this.referralBasis = referralBasis;
+    }
+
+    public Map<String, Object> getQuality() {
+        return quality;
+    }
+
+    public void setQuality(Map<String, Object> quality) {
+        this.quality = quality;
     }
 
     public boolean isModelTrained() {

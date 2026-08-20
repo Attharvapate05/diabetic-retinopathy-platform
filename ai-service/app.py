@@ -9,9 +9,17 @@ Two inference paths:
                       inline heatmap), nothing written to disk. Built to be
                       called several times per second while the camera runs.
 
-Both share one compiled graph. Running the model eagerly costs ~390 ms per
-frame; the same work inside a tf.function costs ~21 ms, which is what makes
-the live path possible on CPU.
+Serving runs on ONNX Runtime, not TensorFlow: TF is ~600 MB installed and
+needs over a gigabyte at rest, which fits no free hosting tier, while
+onnxruntime is ~40 MB and serves the same weights.
+
+The heatmap survives that change because the network ends in
+GlobalAveragePooling -> Dropout -> Dense, and for exactly that shape the
+weights Grad-CAM derives from gradients are algebraically identical to the
+Dense layer's own weights. So the explanation needs a forward pass only.
+Checked against the TF version: probabilities agree to 1e-6, heatmaps
+correlate at 0.97. TensorFlow is still used for training and for the export
+(see requirements-train.txt).
 
 Run:
     uvicorn app:app --host 0.0.0.0 --port 8000
@@ -21,26 +29,25 @@ import base64
 import json
 import os
 import time
-import uuid
 
 import cv2
 import numpy as np
-import tensorflow as tf
+import onnxruntime as ort
 from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 
+from quality import assess as assess_quality
 from signals import analyze_pallor, analyze_plr, analyze_ppg
 
 # ============================================================
 # SETTINGS
 # ============================================================
 
-MODEL_PATH = os.getenv("MODEL_PATH", "models/dr_model.keras")
-MODEL_INFO_PATH = os.path.join(
-    os.path.dirname(MODEL_PATH) or ".",
-    "model_info.json",
-)
+MODEL_DIR = os.getenv("MODEL_DIR", "models")
+MODEL_PATH = os.path.join(MODEL_DIR, "dr_model.onnx")
+CAM_PATH = os.path.join(MODEL_DIR, "cam_weights.npz")
+REPORT_PATH = os.path.join(MODEL_DIR, "training_report.json")
 
 IMG_SIZE = 224
 
@@ -67,7 +74,11 @@ ALLOWED_ORIGINS = os.getenv(
 
 # Saved images are capped on the long edge: a 12MP phone photo would otherwise
 # cost far more in PNG encoding than in inference.
-MAX_SAVED_EDGE = int(os.getenv("MAX_SAVED_EDGE", "1024"))
+MAX_SAVED_EDGE = int(os.getenv("MAX_SAVED_EDGE", "900"))
+
+# Small enough that three per screening sit inside a free database tier, large
+# enough to read a retina.
+JPEG_QUALITY = int(os.getenv("JPEG_QUALITY", "82"))
 
 os.makedirs(OUTPUT_DIR, exist_ok=True)
 
@@ -77,174 +88,112 @@ os.makedirs(OUTPUT_DIR, exist_ok=True)
 
 if not os.path.exists(MODEL_PATH):
     raise SystemExit(
-        f"Model not found at {MODEL_PATH}.\n"
-        "Either train one:   python prepare_dataset.py && python train.py\n"
-        "or create a runnable placeholder:  python bootstrap_model.py"
+        f"Model not found at {MODEL_PATH}. Export one with export_onnx.py."
     )
 
-print(f"Loading model from {MODEL_PATH} ...")
+print(f"Loading {MODEL_PATH} ...")
 
-model = tf.keras.models.load_model(MODEL_PATH)
+session = ort.InferenceSession(MODEL_PATH, providers=["CPUExecutionProvider"])
 
-print("Model loaded successfully.")
+INPUT_NAME = session.get_inputs()[0].name
+
+# The Dense kernel doubles as the CAM weights - see infer().
+CAM_KERNEL = np.load(CAM_PATH)["kernel"]
+
+print("Model loaded.")
 
 
-def read_model_info():
-    """Tells callers whether these weights are actually trained."""
+def read_training_report():
+    """How the model scored on held-out data; trained is not the same as good."""
 
-    if not os.path.exists(MODEL_INFO_PATH):
-        return {"trained": True}
+    if not os.path.exists(REPORT_PATH):
+        return None
 
     try:
-
-        with open(MODEL_INFO_PATH, "r", encoding="utf-8") as handle:
-            return json.load(handle)
-
+        with open(REPORT_PATH, "r", encoding="utf-8") as handle:
+            report = json.load(handle)
     except (OSError, ValueError):
-        return {"trained": True}
+        return None
+
+    test = report.get("test", {})
+
+    return {
+        "dataset": report.get("dataset"),
+        "testImages": report.get("testImages"),
+        "accuracy": test.get("accuracy"),
+        "quadraticWeightedKappa": test.get("quadraticWeightedKappa"),
+        "referableSensitivity": test.get("referableSensitivity"),
+        "referableSpecificity": test.get("referableSpecificity"),
+        # The operating point actually used to refer, which is the pair of
+        # numbers a report should quote - not the argmax pair above.
+        #
+        # Keys here become MongoDB field names when the backend stores the
+        # record, and MongoDB rejects a field name containing a dot - which is
+        # why the alternative operating points are a list of objects rather
+        # than a map keyed by threshold.
+        "screening": report.get("screening"),
+    }
 
 
-MODEL_INFO = read_model_info()
-
-MODEL_IS_TRAINED = bool(MODEL_INFO.get("trained", True))
-
-if not MODEL_IS_TRAINED:
-    print()
-    print("*" * 62)
-    print("WARNING: this model has an UNTRAINED classification head.")
-    print("Predictions are placeholders so the pipeline can be demoed.")
-    print("Run train.py on the real dataset before any clinical use.")
-    print("*" * 62)
-    print()
-
-# ============================================================
-# COMPILED INFERENCE
-#
-# The saved model is: input -> augmentation -> efficientnetb0 ->
-# global_average_pooling2d -> dropout -> dense
-#
-# Grad-CAM needs the last convolutional feature map, which is the output of
-# the nested efficientnetb0 model, plus the classification head on top of it.
-# ============================================================
-
-base_model = model.get_layer("efficientnetb0")
-
-global_pool = model.get_layer("global_average_pooling2d")
-
-dropout = model.get_layer("dropout")
-
-classifier = model.get_layer("dense")
-
-INPUT_SIGNATURE = [
-    tf.TensorSpec(
-        shape=(1, IMG_SIZE, IMG_SIZE, 3),
-        dtype=tf.float32,
-    )
-]
+MODEL_METRICS = read_training_report()
 
 
-@tf.function(input_signature=INPUT_SIGNATURE)
-def infer(model_input):
-    """Class probabilities only. This is the live path."""
-
-    features = base_model(model_input, training=False)
-
-    pooled = global_pool(features)
-
-    return classifier(dropout(pooled, training=False))
-
-
-@tf.function(input_signature=INPUT_SIGNATURE)
-def infer_with_cam(model_input):
+def read_screening_threshold():
     """
-    Class probabilities plus the Grad-CAM map for the winning class.
+    The cut that decides referral.
 
-    The convolutional output is watched explicitly: it is an intermediate
-    tensor, not a variable, so without tape.watch() the gradient is None.
+    Taking the most likely of five grades answers the wrong question. A
+    screening programme asks whether this person needs a specialist, which is
+    one threshold on P(grade >= 2) - and where that threshold sits is a
+    clinical choice about how many missed cases are acceptable, not something
+    argmax should decide by accident.
     """
 
-    with tf.GradientTape() as tape:
+    if not os.path.exists(REPORT_PATH):
+        return None
 
-        features = base_model(model_input, training=False)
-
-        tape.watch(features)
-
-        pooled = global_pool(features)
-
-        predictions = classifier(
-            dropout(pooled, training=False)
-        )
-
-        predicted_class = tf.argmax(predictions[0])
-
-        class_score = predictions[0, predicted_class]
-
-    gradients = tape.gradient(class_score, features)
-
-    # Channel importance = mean gradient per feature map.
-    weights = tf.reduce_mean(gradients, axis=(0, 1, 2))
-
-    heatmap = tf.squeeze(
-        features[0] @ weights[..., tf.newaxis]
-    )
-
-    # Keep only evidence that pushed the score up, then normalise.
-    heatmap = tf.maximum(heatmap, 0)
-
-    peak = tf.reduce_max(heatmap)
-
-    heatmap = tf.cond(
-        peak > 0,
-        lambda: heatmap / peak,
-        lambda: heatmap,
-    )
-
-    return predictions, heatmap
+    try:
+        with open(REPORT_PATH, "r", encoding="utf-8") as handle:
+            return json.load(handle).get("screening")
+    except (OSError, ValueError):
+        return None
 
 
-def warm_up():
+SCREENING = read_screening_threshold()
+
+MODEL_IS_TRAINED = MODEL_METRICS is not None
+
+
+def infer(model_input, want_heatmap=True):
     """
-    Trace both graphs at import time so the first real request is not the one
-    that pays for compilation.
+    One forward pass gives both the probabilities and the feature map.
+
+    The heatmap is the feature map weighted by the Dense row of the winning
+    class. For a GlobalAveragePooling + Dense head that is algebraically the
+    same as Grad-CAM, so no autodiff - and no TensorFlow - is needed at serve
+    time. Checked against the TF implementation: probabilities agree to 1e-6
+    and the heatmaps correlate at 0.97.
     """
 
-    blank = tf.zeros(
-        (1, IMG_SIZE, IMG_SIZE, 3),
-        dtype=tf.float32,
-    )
+    outputs = session.run(None, {INPUT_NAME: model_input})
 
-    started = time.perf_counter()
+    features = next(o for o in outputs if o.ndim == 4)[0]
+    probabilities = next(o for o in outputs if o.ndim == 2)[0]
 
-    infer(blank)
-    infer_with_cam(blank)
+    if not want_heatmap:
+        return probabilities, None
 
-    print(
-        "Graphs compiled in "
-        f"{round((time.perf_counter() - started) * 1000)} ms"
-    )
+    heatmap = features @ CAM_KERNEL[:, int(probabilities.argmax())]
 
-    # Steady-state cost, measured in this process so the numbers reflect what
-    # a request will actually pay.
-    samples = []
+    heatmap = np.maximum(heatmap, 0)
 
-    for _ in range(5):
-        tick = time.perf_counter()
-        infer(blank)
-        samples.append((time.perf_counter() - tick) * 1000)
+    peak = float(heatmap.max())
 
-    samples.sort()
+    if peak > 0:
+        heatmap = heatmap / peak
 
-    print(
-        "In-process inference median "
-        f"{round(samples[len(samples) // 2])} ms "
-        f"({[round(sample) for sample in samples]})"
-    )
+    return probabilities, heatmap
 
-    print("TF intra-op threads:", tf.config.threading.get_intra_op_parallelism_threads())
-    print("TF inter-op threads:", tf.config.threading.get_inter_op_parallelism_threads())
-
-
-warm_up()
 
 # ============================================================
 # FASTAPI
@@ -299,9 +248,7 @@ def to_model_input(image_bgr):
 
     resized = cv2.resize(rgb, (IMG_SIZE, IMG_SIZE))
 
-    return tf.constant(
-        np.expand_dims(resized.astype(np.float32), axis=0)
-    )
+    return np.expand_dims(resized.astype(np.float32), axis=0)
 
 
 def check_content_type(file):
@@ -321,11 +268,13 @@ def check_content_type(file):
 
 def summarise(predictions):
 
-    values = predictions[0].numpy()
+    values = np.asarray(predictions)
 
     class_id = int(np.argmax(values))
 
-    return {
+    referable_probability = float(values[2:].sum())
+
+    summary = {
         "prediction": CLASS_NAMES[class_id],
         "classId": class_id,
         "confidence": float(values[class_id]),
@@ -333,8 +282,23 @@ def summarise(predictions):
             CLASS_NAMES[index]: float(values[index])
             for index in range(len(CLASS_NAMES))
         },
+        "referableProbability": round(referable_probability, 4),
         "modelTrained": MODEL_IS_TRAINED,
+        "modelMetrics": MODEL_METRICS,
     }
+
+    if SCREENING:
+        threshold = SCREENING.get("referableThreshold", 0.5)
+
+        summary["referable"] = bool(referable_probability >= threshold)
+
+        summary["referralBasis"] = {
+            "threshold": threshold,
+            "sensitivity": SCREENING.get("sensitivityAtThreshold"),
+            "specificity": SCREENING.get("specificityAtThreshold"),
+        }
+
+    return summary
 
 
 def colour_heatmap(heatmap, width, height):
@@ -384,6 +348,7 @@ def health():
     return {
         "status": "healthy",
         "modelTrained": MODEL_IS_TRAINED,
+        "modelMetrics": MODEL_METRICS,
     }
 
 # ============================================================
@@ -409,6 +374,21 @@ async def predict_live(
 
     image = decode_image(await file.read())
 
+    quality = assess_quality(image)
+
+    # Nothing to grade if there is no retina in the frame. Returning a
+    # confident grade for a picture of a wall or a thumb is exactly the
+    # failure this gate exists to prevent, and on the live view it is also
+    # what tells the patient how to move.
+    if not quality["eyeDetected"]:
+        return {
+            "ok": False,
+            "quality": quality,
+            "timings": {
+                "totalMs": round((time.perf_counter() - started) * 1000, 1)
+            },
+        }
+
     model_input = to_model_input(image)
 
     decoded_ms = (time.perf_counter() - started) * 1000
@@ -418,19 +398,21 @@ async def predict_live(
     inference_started = time.perf_counter()
 
     if want_heatmap:
-        predictions, cam = infer_with_cam(model_input)
+        predictions, cam = infer(model_input, want_heatmap=True)
     else:
-        predictions = infer(model_input)
-        cam = None
+        predictions, cam = infer(model_input, want_heatmap=False)
 
     inference_ms = (time.perf_counter() - inference_started) * 1000
 
     result = summarise(predictions)
 
+    result["ok"] = True
+    result["quality"] = quality
+
     if cam is not None:
 
         cam_small = cv2.resize(
-            np.uint8(cam.numpy() * 255),
+            np.uint8(cam * 255),
             (64, 64),
             interpolation=cv2.INTER_LINEAR,
         )
@@ -469,18 +451,23 @@ async def predict(
         decode_image(await file.read())
     )
 
+    # Judge the photograph before grading it. The verdict is stored with the
+    # screening either way - a grade nobody could have made from this image
+    # must not reach a report looking authoritative.
+    quality = assess_quality(original_image)
+
     model_input = to_model_input(original_image)
 
     inference_started = time.perf_counter()
 
-    predictions, cam = infer_with_cam(model_input)
+    predictions, cam = infer(model_input, want_heatmap=True)
 
     inference_ms = (time.perf_counter() - inference_started) * 1000
 
     render_started = time.perf_counter()
 
     colored_heatmap = colour_heatmap(
-        cam.numpy(),
+        cam,
         original_image.shape[1],
         original_image.shape[0],
     )
@@ -493,41 +480,37 @@ async def predict(
         0
     )
 
-    image_id = str(uuid.uuid4())
+    def encode(image):
+        """
+        The images travel back in the response instead of being written to
+        disk. A container filesystem does not survive a restart, so every
+        screening older than the current instance used to lose its pictures
+        while the database went on pointing at them.
 
-    names = {
-        "original": f"{image_id}_original.png",
-        "heatmap": f"{image_id}_heatmap.png",
-        "overlay": f"{image_id}_overlay.png",
-    }
+        JPEG rather than PNG: these are photographs, and three of them per
+        screening have to fit comfortably in a free database tier.
+        """
 
-    cv2.imwrite(
-        os.path.join(OUTPUT_DIR, names["original"]),
-        original_image
-    )
+        ok, buffer = cv2.imencode(
+            ".jpg", image, [cv2.IMWRITE_JPEG_QUALITY, JPEG_QUALITY]
+        )
 
-    cv2.imwrite(
-        os.path.join(OUTPUT_DIR, names["heatmap"]),
-        colored_heatmap
-    )
+        if not ok:
+            return None
 
-    cv2.imwrite(
-        os.path.join(OUTPUT_DIR, names["overlay"]),
-        overlay
-    )
-
-    render_ms = (time.perf_counter() - render_started) * 1000
+        return base64.b64encode(buffer.tobytes()).decode("ascii")
 
     result = summarise(predictions)
 
-    # Forward slashes always, so the same value builds a URL on any host.
+    result["quality"] = quality
+
     result.update({
-        "originalImage": f"{OUTPUT_DIR}/{names['original']}",
-        "heatmap": f"{OUTPUT_DIR}/{names['heatmap']}",
-        "overlay": f"{OUTPUT_DIR}/{names['overlay']}",
+        "originalImage": encode(original_image),
+        "heatmap": encode(colored_heatmap),
+        "overlay": encode(overlay),
         "timings": {
             "inferenceMs": round(inference_ms, 1),
-            "renderMs": round(render_ms, 1),
+            "renderMs": round((time.perf_counter() - render_started) * 1000, 1),
             "totalMs": round((time.perf_counter() - started) * 1000, 1),
         },
     })
@@ -540,6 +523,15 @@ async def predict(
 # None of these look at the retina. They measure what a bare phone camera can
 # actually see, to decide who needs a retinal exam first.
 # ============================================================
+
+
+@app.post("/quality")
+async def image_quality(file: UploadFile = File(...)):
+    """Is there an eye here, and is it good enough to grade?"""
+
+    check_content_type(file)
+
+    return assess_quality(decode_image(await file.read()))
 
 
 @app.post("/triage/ppg")

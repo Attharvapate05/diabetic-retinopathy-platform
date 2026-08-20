@@ -17,6 +17,8 @@ public class ScreeningView {
 
     private String patientId;
 
+    private String eye;
+
     private String patientName;
 
     private Integer patientAge;
@@ -39,6 +41,18 @@ public class ScreeningView {
 
     private boolean modelTrained;
 
+    private Map<String, Object> modelMetrics;
+
+    private Map<String, Object> quality;
+
+    /** Whether a specialist should see this person, and the cut behind it. */
+    private Boolean referable;
+
+    /** P(grade >= 2) - the number the referral threshold is applied to. */
+    private Double referableProbability;
+
+    private Map<String, Object> referralBasis;
+
     private String status;
 
     private LocalDateTime createdAt;
@@ -59,6 +73,7 @@ public class ScreeningView {
 
         view.id = screening.getId();
         view.patientId = screening.getPatientId();
+        view.eye = screening.getEye();
         view.originalImagePath = screening.getOriginalImagePath();
         view.heatmapPath = screening.getHeatmapPath();
         view.overlayPath = screening.getOverlayPath();
@@ -67,6 +82,11 @@ public class ScreeningView {
         view.confidence = screening.getConfidence();
         view.probabilities = screening.getProbabilities();
         view.modelTrained = screening.isModelTrained();
+        view.modelMetrics = screening.getModelMetrics();
+        view.quality = screening.getQuality();
+        view.referable = screening.getReferable();
+        view.referableProbability = screening.getReferableProbability();
+        view.referralBasis = screening.getReferralBasis();
         view.status = screening.getStatus();
         view.createdAt = screening.getCreatedAt();
         view.doctorDecision = screening.getDoctorDecision();
@@ -129,6 +149,35 @@ public class ScreeningView {
 
     public Map<String, Double> getProbabilities() {
         return probabilities;
+    }
+
+    public Map<String, Object> getModelMetrics() {
+        return modelMetrics;
+    }
+
+    public String getEye() {
+        return eye;
+    }
+
+
+    public Double getReferableProbability() {
+        return referableProbability;
+    }
+
+    public void setReferableProbability(Double referableProbability) {
+        this.referableProbability = referableProbability;
+    }
+
+    public Boolean getReferable() {
+        return referable;
+    }
+
+    public Map<String, Object> getReferralBasis() {
+        return referralBasis;
+    }
+
+    public Map<String, Object> getQuality() {
+        return quality;
     }
 
     public boolean isModelTrained() {

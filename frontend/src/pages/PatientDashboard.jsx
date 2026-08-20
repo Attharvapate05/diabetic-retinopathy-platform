@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+
+import BackLink from "../components/BackLink";
+import LoadingState from "../components/LoadingState";
 import { API_URL, apiError } from "../config";
+import { useAuth } from "../context/auth";
 import useLiveEvents from "../hooks/useLiveEvents";
 
-function PatientDashboard({
-  patient,
-  onStartScreening,
-  onStartTriage,
-  onViewResult,
-}) {
+function PatientDashboard() {
+  const { patient } = useAuth();
+
   const [screenings, setScreenings] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [waking, setWaking] = useState(false);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
 
@@ -21,6 +24,13 @@ function PatientDashboard({
 
   useEffect(() => {
     let cancelled = false;
+
+    // Past this point the server is probably asleep rather than slow.
+    const slowTimer = setTimeout(() => {
+      if (!cancelled) {
+        setWaking(true);
+      }
+    }, 20000);
 
     const loadHistory = async () => {
       try {
@@ -71,8 +81,11 @@ function PatientDashboard({
           );
         }
       } finally {
+        clearTimeout(slowTimer);
+
         if (!cancelled) {
           setLoading(false);
+          setWaking(false);
         }
       }
     };
@@ -81,6 +94,7 @@ function PatientDashboard({
 
     return () => {
       cancelled = true;
+      clearTimeout(slowTimer);
     };
   }, [patient.id, reloadToken]);
 
@@ -115,6 +129,8 @@ function PatientDashboard({
   return (
     <div className="container dashboard">
 
+      <BackLink to="/" label="Home" />
+
       <h1>Patient Dashboard</h1>
 
       <div className="patient-info">
@@ -130,13 +146,17 @@ function PatientDashboard({
 
         <div className="dashboard-actions">
 
-          <button onClick={onStartTriage}>
-            Camera screening (no lens needed)
-          </button>
+          <Link className="action-button" to="/patient/screening">
+            Live retinal screening (camera)
+          </Link>
 
-          <button onClick={onStartScreening}>
-            Upload a retinal image
-          </button>
+          <Link className="action-button" to="/patient/triage">
+            Camera health check (pulse, pupil, eyelid)
+          </Link>
+
+          <Link className="nav-button" to="/patient/triage/history">
+            Health check history
+          </Link>
 
         </div>
 
@@ -151,7 +171,7 @@ function PatientDashboard({
       <div className="history">
 
         <h2>
-          Screening History
+          Your screening history
           <span
             className={
               live
@@ -164,9 +184,7 @@ function PatientDashboard({
         </h2>
 
         {loading && (
-          <p>
-            Loading screening history...
-          </p>
+          <LoadingState label="Loading your screenings" waking={waking} onRetry={reload} />
         )}
 
         {error && (
@@ -179,7 +197,7 @@ function PatientDashboard({
           !error &&
           screenings.length === 0 && (
             <p>
-              No previous screenings found.
+              No screenings yet. Start one above.
             </p>
           )}
 
@@ -218,13 +236,12 @@ function PatientDashboard({
 
               </div>
 
-              <button
-                onClick={() =>
-                  onViewResult(screening)
-                }
+              <Link
+                className="nav-button"
+                to={`/patient/screenings/${screening.id}`}
               >
-                View Result
-              </button>
+                View full report
+              </Link>
 
             </div>
           ))}

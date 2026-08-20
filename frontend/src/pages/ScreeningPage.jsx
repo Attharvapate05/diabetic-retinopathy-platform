@@ -1,16 +1,22 @@
 import { useEffect, useState } from "react";
-import { API_URL, apiError } from "../config";
-import CameraCapture from "../components/CameraCapture";
-import ScreeningReport from "../components/ScreeningReport";
+import { useNavigate } from "react-router-dom";
 
-function ScreeningPage({
-  patient,
-  onBack,
-}) {
+import BackLink from "../components/BackLink";
+import LoadingState from "../components/LoadingState";
+import CameraCapture from "../components/CameraCapture";
+import { API_URL, apiError } from "../config";
+import { useAuth } from "../context/auth";
+
+function ScreeningPage() {
+  const { patient } = useAuth();
+  const navigate = useNavigate();
+
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState("");
-  const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [waking, setWaking] = useState(false);
+  const [eye, setEye] = useState("RIGHT");
+  const [service, setService] = useState(null);
   const [error, setError] = useState("");
 
   // Accepts an image from the file picker, the live camera or the phone
@@ -22,13 +28,35 @@ function ScreeningPage({
 
     setFile(selectedFile);
     setError("");
-    setResult(null);
     setPreview(URL.createObjectURL(selectedFile));
   };
 
   const handleFileChange = (event) => {
     acceptImage(event.target.files[0]);
   };
+
+  useEffect(() => {
+    let cancelled = false;
+
+    const check = async () => {
+      try {
+        const response = await fetch(`${API_URL}/api/health`);
+        const health = await response.json();
+
+        if (!cancelled) {
+          setService(health);
+        }
+      } catch {
+        // A failed health check is not worth blocking the page for.
+      }
+    };
+
+    check();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   // Release the object URL when it is replaced or the page closes.
   useEffect(() => {
@@ -47,7 +75,8 @@ function ScreeningPage({
 
     setLoading(true);
     setError("");
-    setResult(null);
+
+    const slowTimer = setTimeout(() => setWaking(true), 20000);
 
     try {
       const token =
@@ -65,6 +94,8 @@ function ScreeningPage({
         "patientId",
         patient.id
       );
+
+      formData.append("eye", eye);
 
       formData.append(
         "file",
@@ -92,7 +123,7 @@ function ScreeningPage({
       const screening =
         JSON.parse(responseText);
 
-      setResult(screening);
+      navigate(`/patient/screenings/${screening.id}`, { replace: true });
 
     } catch (error) {
       console.error(
@@ -105,19 +136,16 @@ function ScreeningPage({
         "Could not analyze the image."
       );
     } finally {
+      clearTimeout(slowTimer);
       setLoading(false);
+      setWaking(false);
     }
   };
 
   return (
     <div className="container">
 
-      <button
-        className="back-button"
-        onClick={onBack}
-      >
-        ← Back to Dashboard
-      </button>
+<BackLink to="/patient/dashboard" label="Dashboard" />
 
       <h1>
         Diabetic Retinopathy Screening
@@ -127,7 +155,35 @@ function ScreeningPage({
         Upload a retinal fundus image for AI-assisted screening
       </p>
 
+      {service && service.aiService !== "UP" && (
+        <p className="report-warning">
+          <strong>The analysis service is still waking up.</strong> Free
+          hosting sleeps after a while. You can set up your capture now - if
+          the first analysis fails, wait a few seconds and try again.
+        </p>
+      )}
+
       <div className="upload-area">
+
+        <fieldset className="eye-select">
+          <legend>Which eye is this?</legend>
+
+          {[
+            ["RIGHT", "Right eye (OD)"],
+            ["LEFT", "Left eye (OS)"],
+          ].map(([value, label]) => (
+            <label key={value} className="eye-option">
+              <input
+                type="radio"
+                name="eye"
+                value={value}
+                checked={eye === value}
+                onChange={() => setEye(value)}
+              />
+              {label}
+            </label>
+          ))}
+        </fieldset>
 
         <CameraCapture
           onCapture={acceptImage}
@@ -166,8 +222,12 @@ function ScreeningPage({
         >
           {loading
             ? "Analyzing..."
-            : "Analyze Image"}
+            : "Analyse this image"}
         </button>
+
+        {loading && (
+          <LoadingState label="Analysing your image" waking={waking} />
+        )}
 
         {error && (
           <p className="error">
@@ -177,15 +237,7 @@ function ScreeningPage({
 
       </div>
 
-      {result && (
-        <div className="screening-result">
 
-          <h2>Screening Result</h2>
-
-          <ScreeningReport screening={result} />
-
-        </div>
-      )}
 
     </div>
   );

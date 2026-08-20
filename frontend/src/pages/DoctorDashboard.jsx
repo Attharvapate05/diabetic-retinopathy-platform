@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
+import { Link } from "react-router-dom";
+
+import BackLink from "../components/BackLink";
+import LoadingState from "../components/LoadingState";
 import { API_URL, apiError } from "../config";
 import useLiveEvents from "../hooks/useLiveEvents";
 
-function DoctorDashboard({ onReview }) {
+function DoctorDashboard() {
   const [screenings, setScreenings] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [waking, setWaking] = useState(false);
   const [error, setError] = useState("");
   const [flash, setFlash] = useState("");
 
@@ -18,6 +23,13 @@ function DoctorDashboard({ onReview }) {
 
   useEffect(() => {
     let cancelled = false;
+
+    // Past this point the server is probably asleep rather than slow.
+    const slowTimer = setTimeout(() => {
+      if (!cancelled) {
+        setWaking(true);
+      }
+    }, 20000);
 
     const loadScreenings = async () => {
       try {
@@ -68,8 +80,11 @@ function DoctorDashboard({ onReview }) {
           );
         }
       } finally {
+        clearTimeout(slowTimer);
+
         if (!cancelled) {
           setLoading(false);
+          setWaking(false);
         }
       }
     };
@@ -78,6 +93,7 @@ function DoctorDashboard({ onReview }) {
 
     return () => {
       cancelled = true;
+      clearTimeout(slowTimer);
     };
   }, [reloadToken]);
 
@@ -123,11 +139,19 @@ function DoctorDashboard({ onReview }) {
   return (
     <div className="container doctor-dashboard">
 
+      <BackLink to="/" label="Home" />
+
       <h1>Doctor Dashboard</h1>
 
       <p className="subtitle">
-        Review AI-assisted diabetic retinopathy screenings
+        Screenings arrive here the moment a patient submits one
       </p>
+
+      <div className="dashboard-actions">
+        <Link className="action-button" to="/doctor/triage">
+          Camera triage queue
+        </Link>
+      </div>
 
       <div className="live-bar">
 
@@ -162,7 +186,7 @@ function DoctorDashboard({ onReview }) {
       )}
 
       {loading && (
-        <p>Loading screenings...</p>
+        <LoadingState label="Loading the queue" waking={waking} onRetry={reload} />
       )}
 
       {error && (
@@ -175,11 +199,11 @@ function DoctorDashboard({ onReview }) {
         <>
           <section className="doctor-section">
 
-            <h2>Pending Reviews</h2>
+            <h2>Waiting for your review</h2>
 
             {pendingScreenings.length === 0 ? (
               <p>
-                No pending screenings.
+                Nothing waiting - the queue is clear.
               </p>
             ) : (
               pendingScreenings.map(
@@ -235,13 +259,12 @@ function DoctorDashboard({ onReview }) {
 
                     </div>
 
-                    <button
-                      onClick={() =>
-                        onReview(screening)
-                      }
+                    <Link
+                      className="nav-button"
+                      to={`/doctor/screenings/${screening.id}`}
                     >
                       Review
-                    </button>
+                    </Link>
 
                   </div>
                 )
@@ -253,7 +276,7 @@ function DoctorDashboard({ onReview }) {
           <section className="doctor-section">
 
             <h2>
-              Reviewed Screenings
+              Already reviewed
             </h2>
 
             {reviewedScreenings.length === 0 ? (
@@ -310,13 +333,12 @@ function DoctorDashboard({ onReview }) {
 
                     </div>
 
-                    <button
-                      onClick={() =>
-                        onReview(screening)
-                      }
+                    <Link
+                      className="nav-button"
+                      to={`/doctor/screenings/${screening.id}`}
                     >
                       View
-                    </button>
+                    </Link>
 
                   </div>
                 )

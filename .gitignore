@@ -3,9 +3,12 @@ ai-service/venv/
 ai-service/__pycache__/
 ai-service/*.pyc
 
-# AI dataset and generated files
+# AI dataset, cached embeddings and generated files
 ai-service/data/
 ai-service/generated/
+
+# Measured metrics of the shipped model are useful; keep them
+!ai-service/models/training_report.json
 
 # Trained AI models
 ai-service/models/*.keras
@@ -31,3 +34,16 @@ backend/target/
 # OS
 .DS_Store
 Thumbs.db
+# Local deployment secrets - never commit
+PASTE_THIS_INTO_RENDER.txt
+
+# serving venv
+ai-service/venv-serve/
+
+# Backup of records removed during data hygiene - contains patient rows
+ai-service/data/deleted-records-backup.json
+ai-service/data/external/
+ai-service/data/cache/
+
+# Ad-hoc backups taken while swapping models around
+ai-service/models/*.bak

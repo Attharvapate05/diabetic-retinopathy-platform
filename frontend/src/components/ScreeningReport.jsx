@@ -1,4 +1,4 @@
-import { generatedImageUrl } from "../config";
+import { screeningImageUrl } from "../config";
 
 /**
  * The full read-out of one screening: grade, what it means, the probability
@@ -58,21 +58,29 @@ const GRADES = [
 
 const IMAGE_PANELS = [
   {
-    key: "originalImagePath",
+    kind: "original",
     title: "Uploaded image",
     caption: "The fundus photograph as received.",
   },
   {
-    key: "heatmapPath",
+    kind: "heatmap",
     title: "Grad-CAM heatmap",
     caption: "Red marks the regions that most influenced the grade.",
   },
   {
-    key: "overlayPath",
+    kind: "overlay",
     title: "Heatmap overlay",
     caption: "The heatmap blended over the retina.",
   },
 ];
+
+function formatNumber(value) {
+  if (typeof value !== "number" || Number.isNaN(value)) {
+    return "-";
+  }
+
+  return value.toFixed(2);
+}
 
 function formatPercent(value) {
   if (typeof value !== "number" || Number.isNaN(value)) {
@@ -100,8 +108,29 @@ function ScreeningReport({ screening }) {
 
   const reviewed = screening.status === "REVIEWED";
 
+  const metrics = screening.modelMetrics || null;
+
+  const quality = screening.quality || null;
+
+  const referral = screening.referralBasis || null;
+
   return (
     <div className="report">
+
+      {quality && quality.gradable === false && (
+        <p className="report-warning is-critical">
+          <strong>Image quality: not gradable.</strong>{" "}
+          {(quality.reasons || []).join(" ")} A grade from an image this
+          quality cannot be relied on - repeat the photograph before acting on
+          anything below.
+        </p>
+      )}
+
+      {quality && quality.gradable && (
+        <p className="report-quality">
+          Image quality {quality.quality}/100 - gradable.
+        </p>
+      )}
 
       {screening.modelTrained === false && (
         <p className="report-warning">
@@ -109,6 +138,33 @@ function ScreeningReport({ screening }) {
           placeholder network whose classifier is untrained, so the grade
           below is not meaningful. The image handling, heatmap and review
           workflow are real.
+        </p>
+      )}
+
+      {screening.modelTrained !== false && metrics && (
+        <p className="report-warning is-info">
+          <strong>Research model.</strong> Measured on{" "}
+          {metrics.testImages
+            ? metrics.testImages.toLocaleString()
+            : "held-out"}{" "}
+          unseen images: agreement with graders (kappa){" "}
+          {formatNumber(metrics.quadraticWeightedKappa)}, and at the referral
+          threshold this report uses it catches{" "}
+          {/* The argmax pair describes a decision this report does not make.
+              Quote the operating point that actually decides referral. */}
+          {formatPercent(
+            metrics.screening
+              ? metrics.screening.sensitivityAtThreshold
+              : metrics.referableSensitivity
+          )}{" "}
+          of referable disease at{" "}
+          {formatPercent(
+            metrics.screening
+              ? metrics.screening.specificityAtThreshold
+              : metrics.referableSpecificity
+          )}{" "}
+          specificity. Useful for prioritising, not accurate enough to decide
+          care on its own.
         </p>
       )}
 
@@ -138,6 +194,18 @@ function ScreeningReport({ screening }) {
             </p>
           )}
 
+          <p
+            className={
+              screening.eye ? "report-eye" : "report-eye is-missing"
+            }
+          >
+            {screening.eye === "LEFT"
+              ? "Left eye (OS)"
+              : screening.eye === "RIGHT"
+                ? "Right eye (OD)"
+                : "Left or right eye not recorded for this screening"}
+          </p>
+
         </div>
 
         <div className="report-confidence">
@@ -154,6 +222,46 @@ function ScreeningReport({ screening }) {
 
       </div>
 
+      {typeof screening.referable === "boolean" && (
+        <div
+          className={
+            "referral-call " +
+            (screening.referable ? "is-refer" : "is-routine")
+          }
+        >
+          <span className="report-eyebrow">screening decision</span>
+
+          <h3>
+            {screening.referable
+              ? "Refer for specialist review"
+              : "No referral indicated"}
+          </h3>
+
+          {screening.referable && screening.classId < 2 && (
+            <p className="referral-note">
+              The most likely single grade above is below the referral line, but
+              the model still puts{" "}
+              {typeof screening.referableProbability === "number"
+                ? `${(screening.referableProbability * 100).toFixed(0)}%`
+                : "enough"}{" "}
+              of its confidence on grade 2 or worse. A screening tool acts on
+              that total, not on the single winning label - which is exactly the
+              case argmax would have let through.
+            </p>
+          )}
+
+          <p>
+            {referral
+              ? `Decided by a threshold set to catch ${Math.round(
+                  (referral.sensitivity || 0) * 100
+                )}% of referable disease, which correctly clears ${Math.round(
+                  (referral.specificity || 0) * 100
+                )}% of healthy eyes. Some healthy eyes are referred on purpose - missing disease costs more than an extra appointment.`
+              : "Based on the probability of grade 2 or worse."}
+          </p>
+        </div>
+      )}
+
       {grade && (
         <div className="report-meaning">
 
@@ -169,6 +277,12 @@ function ScreeningReport({ screening }) {
             Reference information from the International Clinical Diabetic
             Retinopathy scale. It is not a diagnosis - the reviewing doctor
             decides.
+          </p>
+
+          <p className="report-disclaimer">
+            <strong>Not assessed:</strong> this model grades retinopathy
+            severity only. It does not look for diabetic macular oedema, which
+            is a separate cause of sight loss and needs its own examination.
           </p>
 
         </div>
@@ -234,12 +348,12 @@ function ScreeningReport({ screening }) {
         <div className="images">
 
           {IMAGE_PANELS.map((panel) => {
-            const source = generatedImageUrl(screening[panel.key]);
+            const source = screeningImageUrl(screening.id, panel.kind);
 
             return (
               <figure
                 className="image-panel"
-                key={panel.key}
+                key={panel.kind}
               >
 
                 <h4>{panel.title}</h4>

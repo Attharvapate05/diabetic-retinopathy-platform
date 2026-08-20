@@ -1,382 +1,89 @@
-import { useState } from "react";
-import { clearSession } from "./config";
+import { Navigate, Route, Routes } from "react-router-dom";
+
+import AppLayout from "./routes/AppLayout";
+import PrintLayout from "./routes/PrintLayout";
+import RedirectIfAuthed from "./routes/RedirectIfAuthed";
+import RequireRole from "./routes/RequireRole";
 
 import LandingPage from "./pages/LandingPage";
-import DoctorRegistration from "./pages/DoctorRegistration";
-import DoctorLogin from "./pages/DoctorLogin";
-import PatientRegistration from "./pages/PatientRegistration";
+import AboutPage from "./pages/AboutPage";
+import AiScreeningInfo from "./pages/AiScreeningInfo";
+import NotFound from "./pages/NotFound";
+
 import PatientLogin from "./pages/PatientLogin";
-import ScreeningPage from "./pages/ScreeningPage";
-import TriagePage from "./pages/TriagePage";
+import PatientRegistration from "./pages/PatientRegistration";
 import PatientDashboard from "./pages/PatientDashboard";
+import ScreeningPage from "./pages/ScreeningPage";
 import ScreeningResult from "./pages/ScreeningResult";
+import TriagePage from "./pages/TriagePage";
+import TriageResult from "./pages/TriageResult";
+import TriageHistory from "./pages/TriageHistory";
+
+import DoctorLogin from "./pages/DoctorLogin";
+import DoctorRegistration from "./pages/DoctorRegistration";
 import DoctorDashboard from "./pages/DoctorDashboard";
 import DoctorReview from "./pages/DoctorReview";
+import DoctorTriageQueue from "./pages/DoctorTriageQueue";
 
+import PrintScreeningReport from "./pages/print/PrintScreeningReport";
+import PrintTriageReport from "./pages/print/PrintTriageReport";
+
+/**
+ * The route table.
+ *
+ * This replaces a useState screen machine that had no URLs at all, which is
+ * why the browser Back button used to leave the app and why a refresh lost
+ * whatever you were looking at.
+ */
 function App() {
-  const [screen, setScreen] = useState("role");
-
-  const [patient, setPatient] = useState(null);
-
-  const [selectedPatientScreening, setSelectedPatientScreening] =
-    useState(null);
-
-  const [doctor, setDoctor] = useState(null);
-
-  const [selectedDoctorScreening, setSelectedDoctorScreening] =
-    useState(null);
-
-  // =========================================================
-  // PATIENT FUNCTIONS
-  // =========================================================
-
-  const handlePatientCreated = (createdPatient) => {
-    setPatient(createdPatient);
-    setSelectedPatientScreening(null);
-    setScreen("patient-dashboard");
-  };
-
-  const handlePatientLogin = (loggedInPatient) => {
-    setPatient(loggedInPatient);
-    setSelectedPatientScreening(null);
-    setScreen("patient-dashboard");
-  };
-
-  const startScreening = () => {
-    setSelectedPatientScreening(null);
-    setScreen("patient-screening");
-  };
-
-  const startTriage = () => {
-    setScreen("patient-triage");
-  };
-
-  const viewPatientResult = (screening) => {
-    setSelectedPatientScreening(screening);
-    setScreen("patient-result");
-  };
-
-  const backToPatientDashboard = () => {
-    setSelectedPatientScreening(null);
-    setScreen("patient-dashboard");
-  };
-
-  // =========================================================
-  // DOCTOR FUNCTIONS
-  // =========================================================
-
-  const handleDoctorRegistered = () => {
-    setDoctor(null);
-    setSelectedDoctorScreening(null);
-    setScreen("doctor-login");
-  };
-
-  const handleDoctorLogin = (loggedInDoctor) => {
-    setDoctor(loggedInDoctor);
-    setSelectedDoctorScreening(null);
-    setScreen("doctor-dashboard");
-  };
-
-  const reviewDoctorScreening = (screening) => {
-    setSelectedDoctorScreening(screening);
-    setScreen("doctor-review");
-  };
-
-  const backToDoctorDashboard = () => {
-    setSelectedDoctorScreening(null);
-    setScreen("doctor-dashboard");
-  };
-
-  const logoutDoctor = () => {
-    clearSession();
-
-    setDoctor(null);
-    setSelectedDoctorScreening(null);
-    setScreen("role");
-  };
-
-  // =========================================================
-  // LANDING PAGE
-  // =========================================================
-
-  if (screen === "role") {
-    return (
-      <LandingPage
-        onPatient={() => {
-          setScreen("patient-login");
-        }}
-        onDoctor={() => {
-          setScreen("doctor-login");
-        }}
-      />
-    );
-  }
-
-  // =========================================================
-  // PATIENT LOGIN
-  // =========================================================
-
-  if (screen === "patient-login") {
-    return (
-      <div className="app">
-
-        <PatientLogin
-          onLoginSuccess={handlePatientLogin}
-          onRegister={() => {
-            setScreen("patient-registration");
-          }}
-          onBack={() => {
-            setScreen("role");
-          }}
-        />
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // PATIENT REGISTRATION
-  // =========================================================
-
-  if (screen === "patient-registration") {
-    return (
-      <div className="app">
-
-        <PatientRegistration
-          onPatientCreated={handlePatientCreated}
-        />
-
-        <div className="role-switch">
-
-          <button
-            className="back-button"
-            onClick={() => {
-              setScreen("patient-login");
-            }}
-          >
-            ← Back to Login
-          </button>
-
-        </div>
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // PATIENT DASHBOARD
-  // =========================================================
-
-  if (
-    screen === "patient-dashboard" &&
-    patient
-  ) {
-    return (
-      <div className="app">
-
-        <PatientDashboard
-          patient={patient}
-          onStartScreening={startScreening}
-          onStartTriage={startTriage}
-          onViewResult={viewPatientResult}
-        />
-
-        <div className="role-switch">
-
-          <button
-            className="back-button"
-            onClick={() => {
-              clearSession();
-
-              setPatient(null);
-              setSelectedPatientScreening(null);
-              setScreen("role");
-            }}
-          >
-            Logout
-          </button>
-
-        </div>
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // PATIENT SCREENING
-  // =========================================================
-
-  if (
-    screen === "patient-screening" &&
-    patient
-  ) {
-    return (
-      <div className="app">
-
-        <ScreeningPage
-          patient={patient}
-          onBack={backToPatientDashboard}
-        />
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // CAMERA-ONLY TRIAGE
-  // =========================================================
-
-  if (screen === "patient-triage" && patient) {
-    return (
-      <div className="app">
-
-        <TriagePage
-          patient={patient}
-          onBack={backToPatientDashboard}
-        />
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // PATIENT RESULT
-  // =========================================================
-
-  if (
-    screen === "patient-result" &&
-    patient &&
-    selectedPatientScreening
-  ) {
-    return (
-      <div className="app">
-
-        <ScreeningResult
-          screening={selectedPatientScreening}
-          onBack={backToPatientDashboard}
-        />
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // DOCTOR LOGIN
-  // =========================================================
-
-  if (screen === "doctor-login") {
-    return (
-      <div className="app">
-
-        <DoctorLogin
-          onLoginSuccess={handleDoctorLogin}
-          onRegister={() => {
-            setScreen("doctor-registration");
-          }}
-          onBack={() => {
-            setScreen("role");
-          }}
-        />
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // DOCTOR REGISTRATION
-  // =========================================================
-
-  if (screen === "doctor-registration") {
-    return (
-      <div className="app">
-
-        <DoctorRegistration
-          onDoctorRegistered={
-            handleDoctorRegistered
-          }
-        />
-
-        <div className="role-switch">
-
-          <button
-            className="back-button"
-            onClick={() => {
-              setScreen("doctor-login");
-            }}
-          >
-            ← Back to Login
-          </button>
-
-        </div>
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // DOCTOR DASHBOARD
-  // =========================================================
-
-  if (
-    screen === "doctor-dashboard" &&
-    doctor
-  ) {
-    return (
-      <div className="app">
-
-        <DoctorDashboard
-          onReview={reviewDoctorScreening}
-        />
-
-        <div className="role-switch">
-
-          <button
-            className="back-button"
-            onClick={logoutDoctor}
-          >
-            Logout
-          </button>
-
-        </div>
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // DOCTOR REVIEW
-  // =========================================================
-
-  if (
-    screen === "doctor-review" &&
-    doctor &&
-    selectedDoctorScreening
-  ) {
-    return (
-      <div className="app">
-
-        <DoctorReview
-          screening={selectedDoctorScreening}
-          onBack={backToDoctorDashboard}
-        />
-
-      </div>
-    );
-  }
-
-  // =========================================================
-  // FALLBACK
-  // =========================================================
-
   return (
-    <LandingPage
-      onPatient={() => {
-        setScreen("patient-login");
-      }}
-      onDoctor={() => {
-        setScreen("doctor-login");
-      }}
-    />
+    <Routes>
+
+      {/* Everything that shares the header and breadcrumbs */}
+      <Route element={<AppLayout />}>
+
+        <Route index element={<LandingPage />} />
+        <Route path="about" element={<AboutPage />} />
+        <Route path="ai-screening" element={<AiScreeningInfo />} />
+
+        {/* Signed out only */}
+        <Route element={<RedirectIfAuthed />}>
+          <Route path="patient/login" element={<PatientLogin />} />
+          <Route path="patient/register" element={<PatientRegistration />} />
+          <Route path="doctor/login" element={<DoctorLogin />} />
+          <Route path="doctor/register" element={<DoctorRegistration />} />
+        </Route>
+
+        {/* Patient */}
+        <Route element={<RequireRole role="PATIENT" />}>
+          <Route path="patient" element={<Navigate to="/patient/dashboard" replace />} />
+          <Route path="patient/dashboard" element={<PatientDashboard />} />
+          <Route path="patient/screening" element={<ScreeningPage />} />
+          <Route path="patient/screenings/:id" element={<ScreeningResult />} />
+          <Route path="patient/triage" element={<TriagePage />} />
+          <Route path="patient/triage/history" element={<TriageHistory />} />
+          <Route path="patient/triage/:id" element={<TriageResult />} />
+        </Route>
+
+        {/* Doctor */}
+        <Route element={<RequireRole role="DOCTOR" />}>
+          <Route path="doctor" element={<Navigate to="/doctor/dashboard" replace />} />
+          <Route path="doctor/dashboard" element={<DoctorDashboard />} />
+          <Route path="doctor/triage" element={<DoctorTriageQueue />} />
+          <Route path="doctor/screenings/:id" element={<DoctorReview />} />
+        </Route>
+
+        <Route path="*" element={<NotFound />} />
+
+      </Route>
+
+      {/* Meant for paper: no chrome at all */}
+      <Route element={<PrintLayout />}>
+        <Route path="print/screenings/:id" element={<PrintScreeningReport />} />
+        <Route path="print/triage/:id" element={<PrintTriageReport />} />
+      </Route>
+
+    </Routes>
   );
 }
 

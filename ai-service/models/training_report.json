@@ -1,0 +1,92 @@
+{
+  "dataset": "youssefedweqd/Diabetic_Retinopathy_Detection (MIT)",
+  "trainImages": 7896,
+  "validationImages": 2810,
+  "testImages": 7026,
+  "backbone": "EfficientNetB0, last 100 layers fine-tuned (12 epochs requested, early-stopped at 4, best weights from epoch 2)",
+  "head": "Dropout(0.30) + Dense(5, softmax), balanced class weights",
+  "validation": {
+    "accuracy": 0.4751,
+    "quadraticWeightedKappa": 0.4654,
+    "referableSensitivity": 0.52,
+    "referableSpecificity": 0.8969,
+    "screeningThreshold": {
+      "threshold": 0.125,
+      "sensitivity": 0.8527,
+      "specificity": 0.527
+    },
+    "perClass": {
+      "No DR": {
+        "recall": 0.5162,
+        "support": 2065
+      },
+      "Mild": {
+        "recall": 0.5436,
+        "support": 195
+      },
+      "Moderate": {
+        "recall": 0.2222,
+        "support": 423
+      },
+      "Severe": {
+        "recall": 0.3571,
+        "support": 70
+      },
+      "Proliferative": {
+        "recall": 0.7719,
+        "support": 57
+      }
+    }
+  },
+  "test": {
+    "accuracy": 0.4431,
+    "quadraticWeightedKappa": 0.4254,
+    "referableSensitivity": 0.4975,
+    "referableSpecificity": 0.8908,
+    "screeningThreshold": {
+      "threshold": 0.125,
+      "sensitivity": 0.8524,
+      "specificity": 0.5254
+    },
+    "perClass": {
+      "No DR": {
+        "recall": 0.4814,
+        "support": 5162
+      },
+      "Mild": {
+        "recall": 0.5133,
+        "support": 489
+      },
+      "Moderate": {
+        "recall": 0.2051,
+        "support": 1058
+      },
+      "Severe": {
+        "recall": 0.3371,
+        "support": 175
+      },
+      "Proliferative": {
+        "recall": 0.7113,
+        "support": 142
+      }
+    }
+  },
+  "screening": {
+    "referableThreshold": 0.155,
+    "sensitivityAtThreshold": 0.809,
+    "specificityAtThreshold": 0.603,
+    "alternativeOperatingPoints": [
+      {
+        "threshold": 0.125,
+        "sensitivity": 0.852,
+        "specificity": 0.525
+      },
+      {
+        "threshold": 0.085,
+        "sensitivity": 0.907,
+        "specificity": 0.395
+      }
+    ],
+    "note": "Referral is decided by P(grade >= 2) crossing this threshold, not by the most likely grade. Argmax would give 49.7% sensitivity at 89.1% specificity - better-looking, but it would miss half the referable disease. Measured on 7,026 held-out images."
+  }
+}

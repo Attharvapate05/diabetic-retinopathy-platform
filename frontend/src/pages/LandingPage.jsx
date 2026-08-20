@@ -1,7 +1,26 @@
+import { Link, useNavigate } from "react-router-dom";
 import { useEffect, useRef, useState } from "react";
+
+import { homeFor, useAuth } from "../context/auth";
 import "./LandingPage.css";
 
-function LandingPage({ onPatient, onDoctor }) {
+function LandingPage() {
+  const navigate = useNavigate();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  // The two roles are separate products that happen to share a front door.
+  // A signed-in patient was still being shown the way into the doctor portal,
+  // which is an invitation to a screen they cannot open; a signed-in doctor
+  // was being offered "start screening", which is not their job either.
+  const { role } = useAuth();
+
+  const isPatient = role === "PATIENT";
+  const isDoctor = role === "DOCTOR";
+
+  const onPatient = () => navigate("/patient/screening");
+  const onDoctor = () =>
+    navigate(isDoctor ? "/doctor/dashboard" : "/doctor/login");
+
   const [pointer, setPointer] = useState({
     x: 0,
     y: 0,
@@ -82,45 +101,55 @@ function LandingPage({ onPatient, onDoctor }) {
 
       <header className="landing-nav">
 
-        {/* Empty left area - DR.VISION removed */}
-
-        <div className="landing-brand-space" />
+        <Link className="landing-brand" to="/">
+          RetiNova
+        </Link>
 
         <nav className="landing-navigation">
 
-          <button className="landing-nav-item active">
+          <Link className="landing-nav-item active" to="/">
             HOME
-          </button>
+          </Link>
 
-          <button className="landing-nav-item">
+          <Link className="landing-nav-item" to="/patient/screening">
             SCREENING
-          </button>
+          </Link>
 
-          <button className="landing-nav-item">
+          <Link className="landing-nav-item" to="/ai-screening">
             AI ANALYSIS
-          </button>
+          </Link>
 
-          <button className="landing-nav-item">
+          <Link className="landing-nav-item" to="/about">
             ABOUT
-          </button>
+          </Link>
 
         </nav>
 
         <div className="landing-nav-right">
 
-          <button
-            className="landing-nav-doctor"
-            onClick={onDoctor}
-          >
-            DOCTOR PORTAL
-          </button>
+          {!isPatient && (
+            <button
+              className="landing-nav-doctor"
+              onClick={onDoctor}
+            >
+              {isDoctor ? "MY QUEUE" : "DOCTOR PORTAL"}
+            </button>
+          )}
+
+          {isPatient && (
+            <button
+              className="landing-nav-doctor"
+              onClick={() => navigate(homeFor("PATIENT"))}
+            >
+              MY DASHBOARD
+            </button>
+          )}
 
           <button
             className="landing-menu"
-            onClick={() => {
-              const event = new Event("landing-menu");
-              window.dispatchEvent(event);
-            }}
+            aria-expanded={menuOpen}
+            aria-controls="landing-mobile-menu"
+            onClick={() => setMenuOpen((open) => !open)}
           >
             MENU
 
@@ -132,6 +161,24 @@ function LandingPage({ onPatient, onDoctor }) {
           </button>
 
         </div>
+
+        {menuOpen && (
+          <div className="landing-mobile-menu" id="landing-mobile-menu">
+            <Link to="/" onClick={() => setMenuOpen(false)}>Home</Link>
+            <Link to="/patient/screening" onClick={() => setMenuOpen(false)}>Screening</Link>
+            <Link to="/ai-screening" onClick={() => setMenuOpen(false)}>AI screening info</Link>
+            <Link to="/about" onClick={() => setMenuOpen(false)}>About</Link>
+            {!role && (
+              <>
+                <Link to="/patient/login" onClick={() => setMenuOpen(false)}>Patient sign in</Link>
+                <Link to="/doctor/login" onClick={() => setMenuOpen(false)}>Doctor portal</Link>
+              </>
+            )}
+            {role && (
+              <Link to={homeFor(role)} onClick={() => setMenuOpen(false)}>My dashboard</Link>
+            )}
+          </div>
+        )}
 
       </header>
 
@@ -242,7 +289,7 @@ function LandingPage({ onPatient, onDoctor }) {
           </div>
 
           <p className="landing-description">
-            DR.VISION combines artificial intelligence
+            RetiNova combines artificial intelligence
             and retinal imaging to support faster,
             clearer diabetic retinopathy screening.
           </p>
@@ -251,18 +298,29 @@ function LandingPage({ onPatient, onDoctor }) {
 
             <button
               className="landing-primary"
-              onClick={onPatient}
+              onClick={isDoctor ? onDoctor : onPatient}
             >
-              START SCREENING
+              {isDoctor ? "OPEN REVIEW QUEUE" : "START SCREENING"}
               <span>→</span>
             </button>
 
-            <button
-              className="landing-secondary"
-              onClick={onDoctor}
-            >
-              DOCTOR PORTAL
-            </button>
+            {!isPatient && !isDoctor && (
+              <button
+                className="landing-secondary"
+                onClick={onDoctor}
+              >
+                DOCTOR PORTAL
+              </button>
+            )}
+
+            {(isPatient || isDoctor) && (
+              <button
+                className="landing-secondary"
+                onClick={() => navigate(homeFor(role))}
+              >
+                MY DASHBOARD
+              </button>
+            )}
 
           </div>
 
