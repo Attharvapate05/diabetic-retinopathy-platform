@@ -1,3 +1,7 @@
+start ---->
+cd (directory)
+powershell -ExecutionPolicy Bypass -File .\run-all.ps1
+
 # Diabetic Retinopathy Screening Platform
 
 SIH project for diabetic retinopathy screening using AI and explainable heatmaps.
